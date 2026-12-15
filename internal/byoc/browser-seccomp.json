@@ -826,6 +826,37 @@
 				]
 			},
 			"excludes": {}
+		},
+		{
+			"names": [
+				"openat2",
+				"faccessat2"
+			],
+			"action": "SCMP_ACT_ALLOW",
+			"args": [],
+			"comment": "runc 1.3.3 (filepath-securejoin 0.5.1) needs openat2, and runc 1.5 built with libpathrs needs faccessat2, to start the container",
+			"includes": {},
+			"excludes": {}
+		},
+		{
+			"names": [
+				"open_tree",
+				"move_mount",
+				"fsopen",
+				"fsconfig",
+				"fsmount",
+				"fspick",
+				"pidfd_open",
+				"clone3",
+				"close_range",
+				"pidfd_getfd"
+			],
+			"action": "SCMP_ACT_ERRNO",
+			"errnoRet": 38,
+			"args": [],
+			"comment": "Numbered between io_uring_register and faccessat2: keep ENOSYS, which runc returned while io_uring_register was the highest syscall named here; glibc falls back from clone3 to clone only on ENOSYS",
+			"includes": {},
+			"excludes": {}
 		}
 	]
 }

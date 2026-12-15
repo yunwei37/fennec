@@ -366,11 +366,21 @@ unconfined seccomp policy. Both the Ubuntu VM and the Debian container with
 this profile pass the live browser login test. Existing containers must be
 recreated with their existing home volume and this option to use the browser.
 
-The seccomp profile is reused without modification from Microsoft Playwright,
+The seccomp profile is Microsoft Playwright's
 `utils/docker/seccomp_profile.json` at commit
-`6160f8f2f0c64f7c680f8dc8755ce64b3f0b80e9`, under Apache-2.0. Its license is
-included beside the profile. It adds the namespace operations needed by
-Chromium to Docker's default profile.
+`6160f8f2f0c64f7c680f8dc8755ce64b3f0b80e9`, under Apache-2.0, with two rules
+appended. Its license is included beside the profile. It adds the namespace
+operations needed by Chromium to Docker's default profile.
+
+The first appended rule allows `openat2` and `faccessat2`, which Docker's
+default profile also allows. runc 1.3.3, the version in Ubuntu 24.04's
+security updates, cannot start a container whose profile refuses `openat2`
+(filepath-securejoin 0.5.1, fixed in 0.5.2 and runc 1.3.4). runc 1.5 release
+builds, which use libpathrs, cannot start one that refuses `faccessat2`. The
+second rule returns ENOSYS for the ten syscalls numbered between
+`io_uring_register` and `faccessat2`. runc already answered them with ENOSYS
+while `io_uring_register` was the highest syscall the profile named, and glibc
+falls back from `clone3` to `clone` only on ENOSYS.
 
 `deploy/byoc/Dockerfile` includes the same dependencies for new self-hosted
 machines. `deploy/computer/Dockerfile` can extend an existing Fennec image.
