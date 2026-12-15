@@ -2,6 +2,9 @@ package byoc_test
 
 import (
 	"fennec/internal/byoc"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -82,5 +85,75 @@ func TestDeployScriptPublishAndLimits(t *testing.T) {
 	got := byoc.ParseListenOutput("FENNEC_LISTEN=0.0.0.0:2222\nFENNEC_LISTEN=[::]:2222\nFENNEC_LISTEN=host:22\nFENNEC_LISTEN=1.2.3.4:0\n")
 	if strings.Join(got, ",") != "0.0.0.0:2222,[::]:2222" {
 		t.Fatalf("parsed %q", got)
+	}
+}
+
+// runScript runs the deploy script with a fake docker that logs its arguments
+// and acts as the scenario says.
+func runScript(t *testing.T, scenario string) (string, string, int) {
+	t.Helper()
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	dir := t.TempDir()
+	fake := `#!/bin/sh
+echo "$*" >> "$DOCKER_LOG"
+case "$1 $2" in
+"container inspect") [ "$SCENARIO" = existing ] ;;
+"start "*) echo "Error response from daemon: failed to create task" >&2; exit 1 ;;
+"run -d")
+  if [ "$SCENARIO" = created ]; then printf 4f2a9c > "$4"; fi
+  echo "docker: Error response from daemon" >&2; exit 125 ;;
+*) exit 0 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d := validDeployment(t)
+	script, err := d.Script()
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(dir, "log")
+	command := exec.Command("sh", "-s")
+	command.Stdin = strings.NewReader(script)
+	command.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "DOCKER_LOG="+log, "SCENARIO="+scenario)
+	var stderr strings.Builder
+	command.Stderr = &stderr
+	err = command.Run()
+	code := 0
+	if exit, ok := err.(*exec.ExitError); ok {
+		code = exit.ExitCode()
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	calls, _ := os.ReadFile(log)
+	return string(calls), stderr.String(), code
+}
+
+func TestDeployScriptRemovesOnlyTheContainerItCreated(t *testing.T) {
+	calls, stderr, code := runScript(t, "created")
+	if code != 125 || !strings.Contains(calls, "run -d --cidfile ") || !strings.Contains(calls, "rm -f 4f2a9c\n") || strings.Contains(calls, "rm -f fennec-cloud") {
+		t.Fatalf("exit %d, calls:\n%s", code, calls)
+	}
+	if !strings.Contains(stderr, "the volume fennec-home keeps its data") {
+		t.Fatalf("stderr: %s", stderr)
+	}
+	// A failure before Docker created anything, such as a name another
+	// deployment took meanwhile, removes nothing.
+	calls, _, code = runScript(t, "not-created")
+	if code != 125 || strings.Contains(calls, "rm ") {
+		t.Fatalf("exit %d, calls:\n%s", code, calls)
+	}
+}
+
+func TestDeployScriptLeavesAContainerThatDoesNotStart(t *testing.T) {
+	calls, stderr, code := runScript(t, "existing")
+	if code != 70 || strings.Contains(calls, "rm ") || strings.Contains(calls, "run ") {
+		t.Fatalf("exit %d, calls:\n%s", code, calls)
+	}
+	if !strings.Contains(stderr, "does not start") || !strings.Contains(stderr, "docker rm -f fennec-cloud") {
+		t.Fatalf("stderr: %s", stderr)
 	}
 }

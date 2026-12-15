@@ -103,7 +103,9 @@ func (d Deployment) limits() string {
 // existing container on the same volume and authorizes the device on it, then
 // prints the computer's host public key and the addresses its SSH port is
 // published on. An existing container keeps the address and limits it was
-// created with. It runs as the SSH user on the
+// created with, and one that does not start is left as it is. A container
+// this run creates but cannot start is removed by its ID, so the next deploy
+// does not reuse it; the volume stays. It runs as the SSH user on the
 // server and uses sudo for Docker only when it must and can without a prompt.
 func (d Deployment) Script() (string, error) {
 	if err := d.Validate(); err != nil {
@@ -129,7 +131,10 @@ if ! docker info >/dev/null 2>&1; then
   fi
 fi
 if $docker container inspect "$name" >/dev/null 2>&1; then
-  $docker start "$name" >/dev/null
+  if ! $docker start "$name" >/dev/null; then
+    echo "The container $name exists but does not start, and deploying again reuses it as it is. To recreate it, remove it (docker rm -f $name; the volume keeps its data) and deploy again with the address and limits it should keep." >&2
+    exit 70
+  fi
   if [ %s = yes ]; then
     echo "The container $name already exists and keeps its address and limits. To change them, remove it (docker rm -f $name; the volume keeps its data) and deploy again." >&2
   fi
@@ -140,10 +145,20 @@ else
     $docker image inspect "$image" >/dev/null 2>&1 || exit 69
     echo "Using the image already on this server" >&2
   fi
-  profile=$(mktemp)
-  trap 'rm -f "$profile"' EXIT HUP INT TERM
-  printf '%%s' %s > "$profile"
-  $docker run -d --name "$name" --restart unless-stopped --security-opt "seccomp=$profile" -p "$publish" %s -v "$volume:/home/fennec" -e "FENNEC_AUTHORIZED_KEY=$key" "$image" >/dev/null
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT HUP INT TERM
+  printf '%%s' %s > "$work/seccomp.json"
+  status=0
+  $docker run -d --cidfile "$work/cid" --name "$name" --restart unless-stopped --security-opt "seccomp=$work/seccomp.json" -p "$publish" %s -v "$volume:/home/fennec" -e "FENNEC_AUTHORIZED_KEY=$key" "$image" >/dev/null || status=$?
+  if [ "$status" -ne 0 ]; then
+    # Docker writes the ID once it has created the container. Remove only that
+    # container: the name may belong to one this run did not create.
+    if [ -s "$work/cid" ]; then
+      $docker rm -f "$(cat "$work/cid")" >/dev/null 2>&1 || true
+      echo "Removed the container this deployment created; the volume $volume keeps its data." >&2
+    fi
+    exit "$status"
+  fi
 fi
 tries=0
 until $docker exec "$name" fennec-cloud fingerprint >/dev/null 2>&1; do

@@ -51,6 +51,11 @@ ssh you@your-server docker rm -f fennec-cloud
 fen cloud byoc deploy you@your-server --bind 10.0.0.5 --memory 8g --cpus 4
 ```
 
+If Docker creates the container but cannot start it, for example on an address
+the server does not have, the deploy removes that container by its ID and keeps
+the volume, so the next deploy creates it again. A container that already
+existed and does not start is left as it is; remove it as above to recreate it.
+
 ## Deploy manually
 
 On your Mac, print this Mac's device key:
